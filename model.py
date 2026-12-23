@@ -6,7 +6,7 @@ __name__='models.resnet'
 SAFE_GLOBALS = [__name__]
 
 def generate_model(opt):
-    # Build a 3D ResNet (depth chosen by opt.model_depth), move it to GPU if available,
+    # Build a 3D ResNet (depth chosen by opt.model_depth), move it to GPU unless opt.no_cuda is set,
     # and optionally load pretrained weights for transfer learning.
     # Returns (model, parameters): when fine-tuning from a pretrained model, parameters is a dict
     # with 'base_parameters' and 'new_parameters' so train.py can give them different learning rates.
@@ -112,16 +112,16 @@ def generate_model(opt):
         except Exception as e:
             raise Exception(f"加载模型时发生未知错误：{e}") from e
         
+        
         # Keep only pretrained weights whose names also exist in the current model, so layers that
-        # differ (e.g. a segmentation head with a different number of classes) keep their initialization
+        # are missing from the checkpoint keep their initialization
         pretrain_dict = {k: v for k, v in pretrain['state_dict'].items() if k in net_dict.keys()}
+         
+        net_dict.update(pretrain_dict)
+        model.load_state_dict(net_dict)
 
         # Collect parameters of the newly added layers (matched by name against opt.new_layer_names).
         # train.py trains these with a 100x larger learning rate than the pretrained backbone.
-        net_dict.update(pretrain_dict)
-        model.load_state_dict(net_dict)
-        
-        # Everything that is not a new layer belongs to the pretrained backbone (base_parameters)
         new_parameters = [] 
         for pname, p in model.named_parameters():
             for layer_name in opt.new_layer_names:
@@ -129,6 +129,7 @@ def generate_model(opt):
                     new_parameters.append(p)
                     break
 
+        # Everything that is not a new layer belongs to the pretrained backbone (base_parameters)
         new_parameters_id = list(map(id, new_parameters))
         base_parameters = list(filter(lambda p: id(p) not in new_parameters_id, model.parameters()))
         parameters = {'base_parameters': base_parameters, 
